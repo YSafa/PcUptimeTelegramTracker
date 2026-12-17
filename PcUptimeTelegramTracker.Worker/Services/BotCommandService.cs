@@ -10,8 +10,9 @@ namespace PcUptimeTelegramTracker.Worker.Services;
 // the PC's usage data.
 public class BotCommandService : BackgroundService
 {
+    // Must stay below TelegramNotifier's HttpClient timeout (45s).
     private const int LongPollTimeoutSeconds = 30;
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
 
     // Telegram command names must be lowercase latin letters/digits/underscore.
     private static readonly BotCommand[] Commands =

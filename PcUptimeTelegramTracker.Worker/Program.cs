@@ -18,6 +18,7 @@ builder.Services.AddSingleton<ReportBuilder>();
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
 
 builder.Services.Configure<TelegramSettings>(builder.Configuration.GetSection("Telegram"));
+builder.Services.Configure<AppFilterSettings>(builder.Configuration.GetSection("AppFilter"));
 builder.Services.AddSingleton<TelegramNotifier>();
 
 // Required for proper integration with the Windows Service Control Manager

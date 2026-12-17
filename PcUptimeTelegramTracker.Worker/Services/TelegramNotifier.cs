@@ -12,7 +12,12 @@ public class TelegramNotifier
 
     public TelegramNotifier(IOptions<TelegramSettings> settings, ILogger<TelegramNotifier> logger)
     {
-        _client = new TelegramBotClient(settings.Value.BotToken);
+        // Default HttpClient timeout is 100s. A long-poll request that was in
+        // flight when the PC went to sleep hangs until that timeout after
+        // resume, leaving the bot deaf for ~2 minutes. 45s still leaves room
+        // for BotCommandService's 30s long poll.
+        var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        _client = new TelegramBotClient(settings.Value.BotToken, httpClient);
         _chatId = settings.Value.ChatId;
         _logger = logger;
     }

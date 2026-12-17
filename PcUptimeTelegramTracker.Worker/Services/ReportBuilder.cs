@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using PcUptimeTelegramTracker.Worker.Models;
 using PcUptimeTelegramTracker.Worker.Storage;
 
@@ -11,11 +12,27 @@ public class ReportBuilder
 
     private readonly UsageRepository _repository;
     private readonly UptimeTrackerService _uptimeTracker;
+    private readonly IOptionsMonitor<AppFilterSettings> _appFilter;
 
-    public ReportBuilder(UsageRepository repository, UptimeTrackerService uptimeTracker)
+    public ReportBuilder(UsageRepository repository, UptimeTrackerService uptimeTracker, IOptionsMonitor<AppFilterSettings> appFilter)
     {
         _repository = repository;
         _uptimeTracker = uptimeTracker;
+        _appFilter = appFilter;
+    }
+
+    // Fetches the top apps and drops excluded names. Asking for
+    // TopAppCount + excluded.Count rows guarantees TopAppCount remain, since
+    // each excluded name can take at most one row. IOptionsMonitor re-reads
+    // appsettings.json on change, so edits apply without a restart.
+    private List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> TopApps(
+        Func<int, List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)>> query)
+    {
+        var excluded = new HashSet<string>(_appFilter.CurrentValue.ExcludedProcesses, StringComparer.OrdinalIgnoreCase);
+        return query(TopAppCount + excluded.Count)
+            .Where(app => !excluded.Contains(app.ProcessName))
+            .Take(TopAppCount)
+            .ToList();
     }
 
     public string BuildPreviousSessionMessage(SessionSummary session)
@@ -25,7 +42,7 @@ public class ReportBuilder
             $"💻 Önceki Oturum Özeti{statusLine}\n" +
             $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → {session.EndTime:dd.MM.yyyy HH:mm:ss}\n" +
             SessionDurationLines(session) +
-            AppUsageFormatter.FormatTopApps(_repository.GetTopApps(session.StartTime, TopAppCount));
+            AppUsageFormatter.FormatTopApps(TopApps(n => _repository.GetTopApps(session.StartTime, n)));
     }
 
     public string BuildCurrentSessionMessage()
@@ -35,7 +52,7 @@ public class ReportBuilder
             $"🟢 Şu Anki Oturum\n" +
             $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → şimdi ({session.EndTime:HH:mm})\n" +
             SessionDurationLines(session) +
-            AppUsageFormatter.FormatTopApps(_repository.GetTopApps(session.StartTime, TopAppCount));
+            AppUsageFormatter.FormatTopApps(TopApps(n => _repository.GetTopApps(session.StartTime, n)));
     }
 
     // Summary of all sessions that started at or after `from`. With
@@ -75,7 +92,7 @@ public class ReportBuilder
             $"🟢 Uyanık: {DurationFormatter.Format(awake)}\n" +
             $"🌙 Uykuda: {DurationFormatter.Format(sleep)}";
 
-        message += AppUsageFormatter.FormatTopApps(_repository.GetTopAppsSince(appsCutoff, TopAppCount));
+        message += AppUsageFormatter.FormatTopApps(TopApps(n => _repository.GetTopAppsSince(appsCutoff, n)));
 
         if (includeDailyBreakdown)
         {
