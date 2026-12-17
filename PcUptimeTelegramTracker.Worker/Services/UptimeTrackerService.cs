@@ -215,13 +215,59 @@ public class UptimeTrackerService : IDisposable
         if (startIndex == -1) return null;
 
         var sessionStartTime = events[startIndex].Timestamp;
+        var (awake, asleep) = ComputeAwakeAsleep(events, startIndex, currentBootIndex, sessionEndTime);
 
+        return new SessionSummary
+        {
+            StartTime = sessionStartTime,
+            EndTime = sessionEndTime,
+            AwakeDuration = awake,
+            SleepDuration = asleep,
+            EndedCleanly = endedCleanly
+        };
+    }
+
+    // The session we're currently running under, from its boot up to now.
+    // Used for on-demand bot reports (/simdi, /bugun, /hafta).
+    public SessionSummary GetCurrentSessionSoFar()
+    {
+        var now = DateTime.Now;
+        var events = ReadEventsSince(now.AddDays(-30)).ToList();
+
+        var bootIndex = -1;
+        for (var i = events.Count - 1; i >= 0; i--)
+        {
+            if (events[i].EventId == 27) { bootIndex = i; break; }
+        }
+
+        if (bootIndex == -1)
+        {
+            // Shouldn't normally happen (boot older than 30 days / log cleared).
+            return new SessionSummary { StartTime = now, EndTime = now, EndedCleanly = true };
+        }
+
+        var (awake, asleep) = ComputeAwakeAsleep(events, bootIndex, events.Count, now);
+        return new SessionSummary
+        {
+            StartTime = events[bootIndex].Timestamp,
+            EndTime = now,
+            AwakeDuration = awake,
+            SleepDuration = asleep,
+            EndedCleanly = true
+        };
+    }
+
+    // Walks sleep (42) / resume (1, 27) events in [startIndex, endIndexExclusive)
+    // and splits the time from the session's boot until endTime into awake/asleep.
+    private static (TimeSpan Awake, TimeSpan Asleep) ComputeAwakeAsleep(
+        List<(DateTime Timestamp, int EventId)> events, int startIndex, int endIndexExclusive, DateTime endTime)
+    {
         var awake = TimeSpan.Zero;
         var asleep = TimeSpan.Zero;
         var state = PowerState.Awake;
-        var lastTime = sessionStartTime;
+        var lastTime = events[startIndex].Timestamp;
 
-        for (var i = startIndex; i < currentBootIndex; i++)
+        for (var i = startIndex; i < endIndexExclusive; i++)
         {
             var (timestamp, eventId) = events[i];
             if (eventId is not (42 or 1 or 27)) continue;
@@ -235,20 +281,13 @@ public class UptimeTrackerService : IDisposable
             lastTime = timestamp;
         }
 
-        var remaining = sessionEndTime - lastTime;
+        var remaining = endTime - lastTime;
         if (remaining > TimeSpan.Zero)
         {
             if (state == PowerState.Awake) awake += remaining; else asleep += remaining;
         }
 
-        return new SessionSummary
-        {
-            StartTime = sessionStartTime,
-            EndTime = sessionEndTime,
-            AwakeDuration = awake,
-            SleepDuration = asleep,
-            EndedCleanly = endedCleanly
-        };
+        return (awake, asleep);
     }
 
     // The start time of the boot we're currently running under — used to tag

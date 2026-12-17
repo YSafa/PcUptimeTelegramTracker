@@ -1,0 +1,99 @@
+using PcUptimeTelegramTracker.Worker.Models;
+using PcUptimeTelegramTracker.Worker.Storage;
+
+namespace PcUptimeTelegramTracker.Worker.Services;
+
+// Builds the Telegram message texts, so automatic reports (session end,
+// weekly) and on-demand bot commands share one format.
+public class ReportBuilder
+{
+    private const int TopAppCount = 5;
+
+    private readonly UsageRepository _repository;
+    private readonly UptimeTrackerService _uptimeTracker;
+
+    public ReportBuilder(UsageRepository repository, UptimeTrackerService uptimeTracker)
+    {
+        _repository = repository;
+        _uptimeTracker = uptimeTracker;
+    }
+
+    public string BuildPreviousSessionMessage(SessionSummary session)
+    {
+        var statusLine = session.EndedCleanly ? "" : "\n⚠️ Beklenmedik şekilde sonlandı";
+        return
+            $"💻 Önceki Oturum Özeti{statusLine}\n" +
+            $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → {session.EndTime:dd.MM.yyyy HH:mm:ss}\n" +
+            SessionDurationLines(session) +
+            AppUsageFormatter.FormatTopApps(_repository.GetTopApps(session.StartTime, TopAppCount));
+    }
+
+    public string BuildCurrentSessionMessage()
+    {
+        var session = _uptimeTracker.GetCurrentSessionSoFar();
+        return
+            $"🟢 Şu Anki Oturum\n" +
+            $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → şimdi ({session.EndTime:HH:mm})\n" +
+            SessionDurationLines(session) +
+            AppUsageFormatter.FormatTopApps(_repository.GetTopApps(session.StartTime, TopAppCount));
+    }
+
+    // Summary of all sessions that started at or after `from`. With
+    // includeCurrentSession, the still-running session is added too (it's
+    // only written to the DB once it ends). Returns null if there's nothing
+    // to report.
+    public string? BuildPeriodSummary(string header, DateTime from, bool includeCurrentSession, bool includeDailyBreakdown)
+    {
+        var sessions = _repository.GetSessionsSince(from);
+        var appsCutoff = from;
+        var hasCurrent = false;
+
+        if (includeCurrentSession)
+        {
+            var current = _uptimeTracker.GetCurrentSessionSoFar();
+            sessions.Add((current.StartTime, current.EndTime, current.AwakeDuration, current.SleepDuration));
+            hasCurrent = true;
+
+            // Sessions are sequential, so lowering the cutoff to the current
+            // session's start only pulls in that session's own app usage
+            // (relevant when it started before `from`, e.g. before midnight).
+            if (current.StartTime < appsCutoff) appsCutoff = current.StartTime;
+        }
+
+        if (sessions.Count == 0) return null;
+
+        var awake = sessions.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Awake);
+        var sleep = sessions.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Sleep);
+        var countLine = hasCurrent
+            ? $"🔢 {sessions.Count} oturum (1'i devam ediyor)"
+            : $"🔢 {sessions.Count} oturum";
+
+        var message =
+            $"{header}\n" +
+            $"{countLine}\n" +
+            $"⏱️ Toplam açık kalma: {DurationFormatter.Format(awake + sleep)}\n" +
+            $"🟢 Uyanık: {DurationFormatter.Format(awake)}\n" +
+            $"🌙 Uykuda: {DurationFormatter.Format(sleep)}";
+
+        message += AppUsageFormatter.FormatTopApps(_repository.GetTopAppsSince(appsCutoff, TopAppCount));
+
+        if (includeDailyBreakdown)
+        {
+            var dailyTotals = sessions
+                .GroupBy(s => s.StartTime.Date)
+                .OrderBy(g => g.Key)
+                .Select(g => (Date: g.Key, Total: g.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Awake + s.Sleep)))
+                .ToList();
+
+            message += "\n\n📅 Günlük dağılım:\n" +
+                       string.Join("\n", dailyTotals.Select(d => $"{d.Date:dd.MM.yyyy} — {DurationFormatter.Format(d.Total)}"));
+        }
+
+        return message;
+    }
+
+    private static string SessionDurationLines(SessionSummary session) =>
+        $"⏱️ Toplam: {DurationFormatter.Format(session.TotalDuration)}\n" +
+        $"🟢 Uyanık: {DurationFormatter.Format(session.AwakeDuration)}\n" +
+        $"🌙 Uykuda: {DurationFormatter.Format(session.SleepDuration)}";
+}

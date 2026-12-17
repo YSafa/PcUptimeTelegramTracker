@@ -17,6 +17,10 @@ public class TelegramNotifier
         _logger = logger;
     }
 
+    // Exposed for BotCommandService, which polls for incoming commands.
+    public ITelegramBotClient Client => _client;
+    public string ChatId => _chatId;
+
     public async Task<bool> SendMessageAsync(string message, CancellationToken cancellationToken = default)
     {
         try

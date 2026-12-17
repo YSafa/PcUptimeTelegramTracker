@@ -11,6 +11,7 @@ builder.Services.AddSingleton<ProcessUsageCollector>();
 builder.Services.AddSingleton<UsageRepository>();
 builder.Services.AddSingleton<ProcessUsageCollector>();
 builder.Services.AddSingleton<WeeklyReportService>();
+builder.Services.AddSingleton<ReportBuilder>();
 
 // appsettings.Local.json overrides values in appsettings.json.
 // This file is in .gitignore, so it never gets committed — only exists locally.
@@ -34,6 +35,7 @@ builder.Logging.AddEventLog(settings =>
 // Currently registers an empty Worker; EventLogWatcher, TelegramNotifier etc.
 // will be added here later via AddSingleton/AddHostedService.
 builder.Services.AddHostedService<Worker>();
+builder.Services.AddHostedService<BotCommandService>();
 
 var host = builder.Build();
 host.Run();

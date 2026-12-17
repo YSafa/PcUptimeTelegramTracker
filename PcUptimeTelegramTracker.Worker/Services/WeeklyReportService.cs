@@ -9,18 +9,18 @@ public class WeeklyReportService
 {
     private static readonly TimeSpan ReportInterval = TimeSpan.FromDays(7);
 
-    private readonly UsageRepository _usageRepository;
+    private readonly ReportBuilder _reportBuilder;
     private readonly SessionStateStore _stateStore;
     private readonly TelegramNotifier _telegramNotifier;
     private readonly ILogger<WeeklyReportService> _logger;
 
     public WeeklyReportService(
-        UsageRepository usageRepository,
+        ReportBuilder reportBuilder,
         SessionStateStore stateStore,
         TelegramNotifier telegramNotifier,
         ILogger<WeeklyReportService> logger)
     {
-        _usageRepository = usageRepository;
+        _reportBuilder = reportBuilder;
         _stateStore = stateStore;
         _telegramNotifier = telegramNotifier;
         _logger = logger;
@@ -46,41 +46,21 @@ public class WeeklyReportService
         }
 
         var cutoff = lastSent.Value;
-        var (sessionCount, awake, sleep) = _usageRepository.GetSessionsSummarySince(cutoff);
+        var header =
+            $"📈 Haftalık Özet\n" +
+            $"🗓️ {cutoff:dd.MM.yyyy} → {DateTime.Now:dd.MM.yyyy}";
 
-        if (sessionCount == 0)
+        // Scheduled report covers completed sessions only, so the running
+        // session is counted once — in next week's report, after it ends.
+        var message = _reportBuilder.BuildPeriodSummary(header, cutoff, includeCurrentSession: false, includeDailyBreakdown: true);
+
+        if (message is null)
         {
             // Nothing happened this week (machine was off the whole time, etc.)
             // — still move the clock forward so we don't check every tick.
             _stateStore.SetLastWeeklyReportSent(DateTime.Now);
             return;
         }
-
-        var topApps = _usageRepository.GetTopAppsSince(cutoff, 5);
-
-        var message =
-            $"📈 Haftalık Özet\n" +
-            $"🗓️ {cutoff:dd.MM.yyyy} → {DateTime.Now:dd.MM.yyyy}\n" +
-            $"🔢 {sessionCount} oturum\n" +
-            $"⏱️ Toplam açık kalma: {DurationFormatter.Format(awake + sleep)}\n" +
-            $"🟢 Uyanık: {DurationFormatter.Format(awake)}\n" +
-            $"🌙 Uykuda: {DurationFormatter.Format(sleep)}";
-
-        message += AppUsageFormatter.FormatTopApps(topApps);
-        
-        var sessions = _usageRepository.GetSessionsSince(cutoff);
-        var dailyTotals = sessions
-            .GroupBy(s => s.StartTime.Date)
-            .OrderBy(g => g.Key)
-            .Select(g => (Date: g.Key, Total: g.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Awake + s.Sleep)))
-            .ToList();
-
-        if (dailyTotals.Count > 0)
-        {
-            message += "\n\n📅 Günlük dağılım:\n" +
-                       string.Join("\n", dailyTotals.Select(d => $"{d.Date:dd.MM.yyyy} — {DurationFormatter.Format(d.Total)}"));
-        }
-        
 
         await _telegramNotifier.SendMessageAsync(message, cancellationToken);
         _stateStore.SetLastWeeklyReportSent(DateTime.Now);

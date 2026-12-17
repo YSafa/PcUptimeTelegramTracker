@@ -10,6 +10,7 @@ public class Worker : BackgroundService
     private readonly ProcessUsageCollector _processUsageCollector;
     private readonly UsageRepository _usageRepository;
     private readonly WeeklyReportService _weeklyReportService;
+    private readonly ReportBuilder _reportBuilder;
 
     public Worker(
         ILogger<Worker> logger,
@@ -18,8 +19,10 @@ public class Worker : BackgroundService
         SessionStateStore sessionStateStore,
         ProcessUsageCollector processUsageCollector,
         UsageRepository usageRepository,
-        WeeklyReportService weeklyReportService)
+        WeeklyReportService weeklyReportService,
+        ReportBuilder reportBuilder)
     {
+        _reportBuilder = reportBuilder;
         _logger = logger;
         _telegramNotifier = telegramNotifier;
         _uptimeTracker = uptimeTracker;
@@ -100,18 +103,7 @@ public class Worker : BackgroundService
         _usageRepository.SaveSession(
             session.StartTime, session.EndTime, session.AwakeDuration, session.SleepDuration, session.EndedCleanly);
 
-        var topApps = _usageRepository.GetTopApps(session.StartTime, 5);
-
-        var statusLine = session.EndedCleanly ? "" : "\n⚠️ Beklenmedik şekilde sonlandı";
-
-        var message =
-            $"💻 Önceki Oturum Özeti{statusLine}\n" +
-            $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → {session.EndTime:dd.MM.yyyy HH:mm:ss}\n" +
-            $"⏱️ Toplam: {DurationFormatter.Format(session.TotalDuration)}\n" +
-            $"🟢 Uyanık: {DurationFormatter.Format(session.AwakeDuration)}\n" +
-            $"🌙 Uykuda: {DurationFormatter.Format(session.SleepDuration)}";
-
-        message += AppUsageFormatter.FormatTopApps(topApps);
+        var message = _reportBuilder.BuildPreviousSessionMessage(session);
 
         var sent = await _telegramNotifier.SendMessageWithRetryAsync(message, cancellationToken: cancellationToken);
         if (sent)
