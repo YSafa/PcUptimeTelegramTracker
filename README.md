@@ -1,28 +1,60 @@
 # PcUptimeTelegramTracker
 
-A lightweight Windows Service that tracks how long your PC stays on (and how long it spends asleep), then reports session summaries to a Telegram bot — including which processes consumed the most CPU time.
+**English** | [Türkçe](README.tr.md)
+
+A lightweight Windows Service that tracks how long your PC stays on, asleep and actually in use, then reports to a Telegram bot — including which apps used the most CPU. You can also ask the bot for a report at any time.
+
+## Example message
+
+```
+💻 Önceki Oturum Özeti
+🕐 16.12.2026 20:20:00 → 17.12.2026 00:07:05
+⏱️ Toplam: 3 sa 47 dk 5 sn
+🟢 Uyanık: 3 sa 30 dk
+   🧑‍💻 Başında: 2 sa 50 dk
+   🔒 Kilitli: 40 dk
+🌙 Uykuda: 17 dk 5 sn
+
+🔥 En çok kaynak tüketen uygulamalar:
+1. League of Legends — 2 sa 3 dk açık (ort. CPU %11,5)
+2. League Client — 2 sa 23 dk açık (ort. CPU %9,7)
+3. Spotify — 3 sa 25 dk açık (ort. CPU %2,5)
+```
+
+(Telegram messages are in Turkish — see [A note on language](#a-note-on-language).)
 
 ## Features
 
 - **Accurate uptime tracking**, even with Windows Fast Startup enabled (uses `Kernel-Boot` Event ID 27 and `User32` Event ID 1074 instead of the unreliable `EventLog` 6005/6006 pair).
-- **Event-driven, not polling** — subscribes to the Windows Event Log via `EventLogWatcher`, so it consumes virtually no CPU while idle.
+- **Awake / asleep / at-the-PC split**: awake time is further divided into "at the PC" (logged in and unlocked) and "locked". Windows doesn't log lock/unlock by default, so the service records those moments itself.
 - **Per-session Telegram summary**, sent automatically on the next startup after a shutdown/restart (no reliance on catching the shutdown moment itself, which is unreliable due to how little time Windows gives a service to act during shutdown).
+- **Top 5 resource-heavy apps** per session: ranked by CPU time, shown with how long each app was open and its average CPU usage while open. Background services and Windows components are filtered out; helper processes can be hidden or merged into their app.
+- **On-demand bot commands** — see [Bot commands](#bot-commands).
+- **Weekly summary report** with a daily breakdown.
 - **Fast Startup–aware**: also reacts to a live boot event, since Fast Startup can resume the service's existing process from hibernation instead of actually restarting it.
-- **Top 5 resource-heavy apps** per session, based on lightweight periodic CPU sampling (every 60 seconds): ranked by CPU time, shown with how long each app was open and its average CPU usage while open. Background services and Windows components are filtered out.
-- **At-the-PC time**: awake time is split into "at the PC" (logged in, unlocked) and "locked". Windows doesn't log lock/unlock by default, so the service records them itself from session-change notifications.
-- **On-demand bot commands**: `/simdi` (current session), `/bugun` (today), `/hafta` (last 7 days), `/yardim` (help). Only the configured `ChatId` gets answers.
-- **Weekly summary report**, aggregating the past 7 days of sessions and app usage.
-- **Auto-restarts on crash**, and logs unexpected failures to the Windows Event Log for visibility.
+- **Event-driven, low overhead** — subscribes to the Windows Event Log via `EventLogWatcher`; process sampling runs once a minute.
+- **Resilient**: Telegram sends are retried (the network is often not up yet right after boot), the bot reconnects after sleep, and the service auto-restarts on crash.
 - Local SQLite storage — no external database server required.
+
+## Bot commands
+
+| Command | Reply |
+|---|---|
+| `/simdi` | The current session so far |
+| `/bugun` | Today's summary (including the current session) |
+| `/hafta` | Last 7 days, with a daily breakdown |
+| `/yardim` | Command list |
+
+Only the chat configured as `ChatId` gets answers — anyone else who finds the bot gets nothing. Commands sent while the PC was off are skipped, so you never get a stale reply.
 
 ## How it works
 
-1. On startup, the service reads the Windows Event Log to reconstruct the previous session's timeline (start time, end time, awake/asleep duration) — even if the service itself wasn't running during part of that session.
-2. It sends a Telegram message summarizing that session, then starts a live `EventLogWatcher` subscription to track the current session going forward.
-3. **Fast Startup handling**: closing/reopening the PC with Fast Startup enabled resumes this exact service process from hibernation instead of restarting it — so the service also listens for a live boot event and re-checks for a session to report, rather than relying only on process startup.
-4. Every 60 seconds, it samples running processes and accumulates CPU time per process name into a local SQLite database.
-5. It long-polls Telegram (`getUpdates`) for bot commands — no webhook or open port needed. Commands sent while the PC was off are skipped.
-6. Once an hour, it checks whether 7 days have passed since the last weekly report and sends one if due.
+1. On startup, the service reads the Windows Event Log to reconstruct the previous session's timeline (start, end, awake/asleep stretches) — even if the service itself wasn't running during part of that session — and sends its summary.
+2. A live `EventLogWatcher` subscription tracks boots, sleep and resume going forward. With Fast Startup, shutting down and starting up resumes this same process instead of restarting it, so a live boot event also triggers the "report the previous session" check.
+3. **At-the-PC time**: the service opts in to session-change notifications (lock, unlock, logon, logoff) and stores them. At startup it also records the current state — a delayed-start service misses the initial logon, so that moment is taken from the `Winlogon` 7001 event. "At the PC" is the overlap of awake time and logged-in-and-unlocked time.
+4. **App usage**: every 60 seconds it samples processes running in the user's session (excluding Windows components) and accumulates, per process name, CPU time and the number of minutes the app was open. CPU time is summed across cores, so it can exceed wall-clock time — that's why the message shows open time instead, plus the average CPU share while open.
+5. **Bot**: long-polls Telegram (`getUpdates`) — no webhook or open port needed.
+6. **Hourly**: checks whether the weekly report is due (it is only marked as sent once it actually got through) and deletes data older than 14 days.
 
 ## Requirements
 
@@ -54,17 +86,17 @@ Create `PcUptimeTelegramTracker.Worker/appsettings.Local.json` (this file is git
 }
 ```
 
-Optionally, hide helper processes from the top-apps list by editing `AppFilter:ExcludedProcesses` in `appsettings.json` (process names without `.exe`, case-insensitive). Edits to the deployed copy in `C:\Services\PcUptimeTelegramTracker` apply without a restart, but are overwritten by the next install — so change the repo copy too.
+**Never put the token in `appsettings.json`** — that file is committed.
 
 ### 3. Install as a Windows Service
 
-Run the included script from an **Administrator** PowerShell prompt, from the repo root:
+Run the included script from an **Administrator** PowerShell prompt:
 
 ```powershell
 .\install-service.ps1
 ```
 
-This publishes the project in Release mode, copies your local config into the publish folder, registers the service with delayed auto-start, configures it to automatically restart on crash, and starts it.
+It stops and removes any existing install first (a running service locks its files), publishes the project in Release mode to `C:\Services\PcUptimeTelegramTracker`, copies your local config there, registers the service with delayed auto-start and automatic restart on crash, and starts it. Re-run it after every code change.
 
 Alternatively, do it manually:
 
@@ -85,30 +117,59 @@ Stop-Service PcUptimeTelegramTracker
 sc.exe delete PcUptimeTelegramTracker
 ```
 
+## Customizing the app list
+
+The `AppFilter` section of `appsettings.json` controls the top-apps list:
+
+```json
+"AppFilter": {
+  "ExcludedProcesses": [ "msedgewebview2", "crashpad_handler" ],
+  "Groups": {
+    "League Client": [ "LeagueClient", "LeagueClientUx", "LeagueClientUxRender" ]
+  }
+}
+```
+
+- **`ExcludedProcesses`**: process names (without `.exe`, case-insensitive) never shown.
+- **`Groups`**: shows several processes as one app — e.g. a client and its UI helper processes. CPU time is summed; open time is the longest member's.
+
+Both are applied when a report is built, so changes also affect data that was already collected. Editing the deployed copy in `C:\Services\PcUptimeTelegramTracker` takes effect without a restart, but the next install overwrites it — change the repo copy too.
+
+## Data
+
+Everything is stored locally in `C:\ProgramData\PcUptimeTelegramTracker\`:
+
+- `usage.db` (SQLite): sessions, per-app usage and lock/unlock events. Data older than 14 days is deleted automatically.
+- `state.json`: which session was last reported and when the last weekly report was sent.
+
 ## Troubleshooting
 
-If the Telegram message doesn't arrive after a restart, check the Windows Event Viewer:
+If a Telegram message doesn't arrive, check the service's own logs (only warnings and errors are logged):
 
-1. Open **Event Viewer** → **Windows Logs** → **Application**.
-2. Filter by source `PcUptimeTelegramTracker` to see the service's own logs.
-3. Also check **Windows Logs** → **System**, filtered to source `Service Control Manager`, to see whether Windows actually started/stopped the service.
+1. Open **Event Viewer** → **Windows Logs** → **Application**, filtered by source `PcUptimeTelegramTracker`.
+2. Also check **Windows Logs** → **System**, filtered to source `Service Control Manager`, to see whether Windows actually started/stopped the service.
 
-You can also query both via PowerShell:
+Or via PowerShell:
 
 ```powershell
 Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='PcUptimeTelegramTracker'; StartTime=(Get-Date).AddDays(-1)} | Select-Object TimeCreated, Id, LevelDisplayName, Message | Format-List
 ```
+
+Expected, harmless warnings:
+
+- **Right after boot or wake from sleep**: a failed send or a timed-out bot request while the network comes up. Both are retried automatically.
+- **Repeated bot errors (HTTP 409)**: another copy of the app (e.g. a debug run) is polling with the same bot token. Only one instance per token can receive commands.
 
 ## Tech stack
 
 - .NET 10 Worker Service
 - [Telegram.Bot](https://github.com/TelegramBots/Telegram.Bot)
 - Microsoft.Data.Sqlite
-- Windows Event Log (`System.Diagnostics.Eventing.Reader`)
+- Windows Event Log (`System.Diagnostics.Eventing.Reader`) and WTS session APIs
 
 ## A note on language
 
-This project was built for personal use, so **log output and Telegram messages are in Turkish**. Code, comments, and commit messages are kept in English for readability.
+This project was built for personal use, so **log output, Telegram messages and bot commands are in Turkish**. Code, comments, and commit messages are kept in English for readability.
 
 ## License
 
