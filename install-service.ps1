@@ -6,10 +6,21 @@ $ErrorActionPreference = "Stop"
 
 $serviceName = "PcUptimeTelegramTracker"
 $publishPath = "C:\Services\PcUptimeTelegramTracker"
-$projectPath = "PcUptimeTelegramTracker.Worker"
+$projectPath = Join-Path $PSScriptRoot "PcUptimeTelegramTracker.Worker"
+
+# Stop and remove the old service BEFORE publishing: a running service keeps
+# its exe/dlls locked, which would make the publish fail with "file in use".
+$existingService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($existingService) {
+    Write-Host "Service already exists, stopping and removing it first..."
+    Stop-Service $serviceName -ErrorAction SilentlyContinue
+    sc.exe delete $serviceName
+    Start-Sleep -Seconds 2
+}
 
 Write-Host "Publishing project (Release)..."
 dotnet publish $projectPath -c Release -r win-x64 --self-contained false -o $publishPath
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
 $localSettingsSource = Join-Path $projectPath "appsettings.Local.json"
 $localSettingsDest = Join-Path $publishPath "appsettings.Local.json"
@@ -21,14 +32,6 @@ if (-Not (Test-Path $localSettingsDest)) {
     } else {
         Write-Warning "appsettings.Local.json not found! Create it with your Telegram BotToken and ChatId before starting the service."
     }
-}
-
-$existingService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-if ($existingService) {
-    Write-Host "Service already exists, stopping and removing it first..."
-    Stop-Service $serviceName -ErrorAction SilentlyContinue
-    sc.exe delete $serviceName
-    Start-Sleep -Seconds 2
 }
 
 Write-Host "Creating service..."
