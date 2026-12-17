@@ -30,6 +30,8 @@ Windows servisi: PC'nin açık/uyku sürelerini Windows Event Log'dan çıkarır
 - Oturum tespiti Kernel-Boot 27 / USER32 1074 / Kernel-Power 41-42-1 / Power-Troubleshooter 1 ile — Fast Startup 6005/6006'yı atlayabiliyor.
 - Uygulama süresi = açık olduğu örnek sayısı × 60 sn (`AppUsage.ActiveSamples`); sıralama CPU süresine göre. CPU süresi çekirdekler toplamı olduğu için oturum süresini aşabiliyor, kullanıcıya süre olarak gösterilmez.
 
+- Uygulama listesi = oturum 0 dışında çalışan + programı Windows klasöründe olmayan süreçler (`UserAppFilter`). Servis oturum 0'da olduğu için kullanıcı pencerelerini göremez; "pencereli mi" kontrolü ancak kullanıcı oturumunda çalışan ayrı bir yardımcı süreçle yapılabilir.
+
 ## Oturum kuralları
 - Oturum başında HANDOFF.md'yi oku.
 - "Bitirelim" denince HANDOFF.md'yi güncelle.

@@ -14,6 +14,7 @@ public class ProcessUsageCollector
 {
     private readonly ILogger<ProcessUsageCollector> _logger;
     private readonly UsageRepository _repository;
+    private readonly UserAppFilter _userAppFilter = new();
 
     // Tracks the last-seen TotalProcessorTime per PID, so we can compute
     // deltas between samples instead of double-counting cumulative totals.
@@ -36,13 +37,15 @@ public class ProcessUsageCollector
         var processes = Process.GetProcesses();
         var cpuDeltas = new Dictionary<string, TimeSpan>();
         var seenNow = new Dictionary<int, TimeSpan>();
+        _userAppFilter.BeginRound();
 
         foreach (var process in processes)
         {
             try
             {
                 var name = process.ProcessName;
-                if (name == SelfProcessName || name is "Idle" or "System")
+                if (name == SelfProcessName || name is "Idle" or "System" ||
+                    !_userAppFilter.IsUserApp(process))
                 {
                     continue;
                 }
@@ -75,6 +78,7 @@ public class ProcessUsageCollector
         }
 
         _lastSeenProcessorTime = seenNow;
+        _userAppFilter.EndRound();
 
         _repository.AddAppUsageBatch(
             sessionStartTime,

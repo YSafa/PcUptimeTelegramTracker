@@ -2,20 +2,19 @@
 _Son güncelleme: 17.12.2026_
 
 ## Şu anki hedef
-Oturum mesajındaki "en çok kaynak tüketen uygulamalar" sürelerini düzeltmek, sonra projeyi ilerletmek.
+Telegram bot komutları (`/simdi`, `/bugun`, `/hafta`): bot istek üzerine rapor göndersin.
 
 ## Son oturumda yapılanlar
-- Hata bulundu: gösterilen süre CPU süresiydi (tüm çekirdekler toplamı) → oturum süresini aşıyordu.
-- `AppUsage.ActiveSamples` sütunu eklendi (otomatik migration); süre artık "açık kaldığı süre", yüzde ise açıkken makine CPU'sunun ortalaması.
-- Aynı isimli çoklu süreçler örnek başına tek satıra toplanıyor; ölü PID'ler sözlükten temizleniyor.
-- Ortak `AppUsageFormatter` (oturum + haftalık mesaj). Derleme temiz; servis henüz yeniden kurulmadı.
+- Uygulama süresi düzeltildi: CPU süresi yerine "açık kaldığı süre" (`AppUsage.ActiveSamples`) + açıkken ort. CPU %.
+- Liste sadece kullanıcı uygulamalarına indirildi (`UserAppFilter`): servisler (oturum 0) ve Windows klasöründeki süreçler eleniyor.
+- Servis henüz yeniden kurulmadı (`.\install-service.ps1`, yönetici).
 
 ## Sıradaki adım
-- `.\install-service.ps1` ile yeniden kur, bir sonraki oturum mesajını kontrol et (geçiş oturumunda süreler kısmi olabilir).
-- İlerletme fikirlerinden birini seç (README'ye bak / sohbet).
+- Servisi yeniden kur, sonraki oturum mesajını kontrol et (geçiş oturumunda süreler kısmi olabilir).
+- Bot komutları: Telegram.Bot ile getUpdates/long polling, sadece ayarlı ChatId'den gelen komutlara cevap ver.
 
 ## Denenen ve işe yaramayanlar
-- 
+- Pencereli süreç kontrolü (MainWindowHandle) — servis oturum 0'da, kullanıcı masaüstünü göremiyor.
 
 ## Açık sorular
-- Arka plan servisleri (vgc, svchost) listede kalsın mı, filtrelensin mi?
+- Kalan gürültü (msedgewebview2, crashpad_handler, nvcontainer...) için ayarlanabilir bir hariç tutma listesi gerekli mi?
