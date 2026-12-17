@@ -32,6 +32,9 @@ Windows servisi: PC'nin açık/uyku sürelerini Windows Event Log'dan çıkarır
 
 - Uygulama listesi = oturum 0 dışında çalışan + programı Windows klasöründe olmayan süreçler (`UserAppFilter`). Servis oturum 0'da olduğu için kullanıcı pencerelerini göremez; "pencereli mi" kontrolü ancak kullanıcı oturumunda çalışan ayrı bir yardımcı süreçle yapılabilir.
 
+- Ekran başı süre = uyanık aralıklar ∩ (oturum açık + kilitsiz) aralıklar. Kilit olayları servis tarafından canlı kaydedilir (Windows varsayılan olarak tutmaz); verisi olmayan oturumda satırlar gizlenir, tahmin yazılmaz.
+- Hariç tutma ve gruplama rapor anında uygulanır (kayıt anında değil), böylece ayar değişikliği geçmiş veriyi de etkiler.
+
 ## Oturum kuralları
 - Oturum başında HANDOFF.md'yi oku.
 - "Bitirelim" denince HANDOFF.md'yi güncelle.

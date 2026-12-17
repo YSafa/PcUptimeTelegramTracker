@@ -27,16 +27,31 @@ public class ReportBuilder
         _presenceTracker = presenceTracker;
     }
 
-    // Fetches the top apps and drops excluded names. Asking for
-    // TopAppCount + excluded.Count rows guarantees TopAppCount remain, since
-    // each excluded name can take at most one row. IOptionsMonitor re-reads
-    // appsettings.json on change, so edits apply without a restart.
+    // Fetches all apps, drops excluded names, merges configured groups, and
+    // returns the top ones by CPU time. Grouping can change the ranking, so
+    // every row is needed (a session has only ~100 distinct names).
+    // IOptionsMonitor re-reads appsettings.json on change, so edits apply
+    // without a restart.
     private List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> TopApps(
         Func<int, List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)>> query)
     {
-        var excluded = new HashSet<string>(_appFilter.CurrentValue.ExcludedProcesses, StringComparer.OrdinalIgnoreCase);
-        return query(TopAppCount + excluded.Count)
+        var settings = _appFilter.CurrentValue;
+        var excluded = new HashSet<string>(settings.ExcludedProcesses, StringComparer.OrdinalIgnoreCase);
+
+        var groupOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (displayName, members) in settings.Groups)
+        {
+            foreach (var member in members) groupOf[member] = displayName;
+        }
+
+        return query(int.MaxValue)
             .Where(app => !excluded.Contains(app.ProcessName))
+            .GroupBy(app => groupOf.GetValueOrDefault(app.ProcessName, app.ProcessName), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (
+                ProcessName: g.Key,
+                CpuTime: g.Aggregate(TimeSpan.Zero, (sum, app) => sum + app.CpuTime),
+                ActiveSamples: g.Max(app => app.ActiveSamples)))
+            .OrderByDescending(app => app.CpuTime)
             .Take(TopAppCount)
             .ToList();
     }
