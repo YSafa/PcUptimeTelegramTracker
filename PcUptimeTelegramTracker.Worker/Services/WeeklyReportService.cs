@@ -2,7 +2,7 @@ using PcUptimeTelegramTracker.Worker.Storage;
 
 namespace PcUptimeTelegramTracker.Worker.Services;
 
-// Checks once a day whether 7 days have passed since the last weekly
+// Checks every hour whether 7 days have passed since the last weekly
 // summary, and if so, aggregates the past week's sessions and app usage
 // into a single Telegram message.
 public class WeeklyReportService
@@ -62,7 +62,15 @@ public class WeeklyReportService
             return;
         }
 
-        await _telegramNotifier.SendMessageAsync(message, cancellationToken);
+        // Retry like the session report (the network may not be up yet right
+        // after boot), and only mark it sent on success — otherwise the next
+        // hourly check tries again instead of the week's report being lost.
+        var sent = await _telegramNotifier.SendMessageWithRetryAsync(message, cancellationToken: cancellationToken);
+        if (!sent)
+        {
+            _logger.LogWarning("Haftalık özet gönderilemedi, bir sonraki kontrolde tekrar denenecek.");
+            return;
+        }
         _stateStore.SetLastWeeklyReportSent(DateTime.Now);
     }
 }
