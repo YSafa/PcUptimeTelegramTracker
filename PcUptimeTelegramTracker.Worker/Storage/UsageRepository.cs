@@ -47,19 +47,71 @@ public class UsageRepository
                                   SessionStartTime TEXT PRIMARY KEY,
                                   SampleCount INTEGER NOT NULL
                               );
+
+                              -- Lock/unlock/logon/logoff moments, recorded live by the
+                              -- service (Windows doesn't log lock/unlock by default).
+                              -- IsPresent = 1: user logged in and unlocked.
+                              CREATE TABLE IF NOT EXISTS PresenceEvents (
+                                  Timestamp TEXT NOT NULL,
+                                  IsPresent INTEGER NOT NULL
+                              );
                               """;
         command.ExecuteNonQuery();
 
-        // Migration: ActiveSamples = number of 60s samples the app was running
-        // in (≈ minutes open). Added later, so older databases lack it.
-        using var checkColumn = connection.CreateCommand();
-        checkColumn.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AppUsage') WHERE name = 'ActiveSamples';";
-        if ((long)checkColumn.ExecuteScalar()! == 0)
+        // Migrations for columns added after the first release.
+        // ActiveSamples = number of 60s samples the app was running in (≈ minutes open).
+        AddColumnIfMissing(connection, "AppUsage", "ActiveSamples", "INTEGER NOT NULL DEFAULT 0");
+        // PresentSeconds = awake time with the user logged in and unlocked; NULL
+        // for sessions recorded before presence tracking existed.
+        AddColumnIfMissing(connection, "Sessions", "PresentSeconds", "INTEGER NULL");
+    }
+
+    private static void AddColumnIfMissing(SqliteConnection connection, string table, string column, string definition)
+    {
+        using var check = connection.CreateCommand();
+        check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}';";
+        if ((long)check.ExecuteScalar()! > 0) return;
+
+        using var add = connection.CreateCommand();
+        add.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        add.ExecuteNonQuery();
+    }
+
+    public void AddPresenceEvent(DateTime timestamp, bool isPresent)
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO PresenceEvents (Timestamp, IsPresent) VALUES ($ts, $present);";
+        command.Parameters.AddWithValue("$ts", timestamp.ToString("o"));
+        command.Parameters.AddWithValue("$present", isPresent ? 1 : 0);
+        command.ExecuteNonQuery();
+    }
+
+    // Presence events within [from, to], oldest first.
+    public List<(DateTime Timestamp, bool IsPresent)> GetPresenceEvents(DateTime from, DateTime to)
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Timestamp, IsPresent FROM PresenceEvents
+            WHERE Timestamp >= $from AND Timestamp <= $to
+            ORDER BY Timestamp;
+            """;
+        command.Parameters.AddWithValue("$from", from.ToString("o"));
+        command.Parameters.AddWithValue("$to", to.ToString("o"));
+
+        var results = new List<(DateTime, bool)>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
         {
-            using var addColumn = connection.CreateCommand();
-            addColumn.CommandText = "ALTER TABLE AppUsage ADD COLUMN ActiveSamples INTEGER NOT NULL DEFAULT 0;";
-            addColumn.ExecuteNonQuery();
+            var timestamp = DateTime.Parse(reader.GetString(0), null, System.Globalization.DateTimeStyles.RoundtripKind);
+            results.Add((timestamp, reader.GetInt64(1) == 1));
         }
+        return results;
     }
 
     // Expects one entry per process name per sample (callers aggregate
@@ -146,16 +198,17 @@ public class UsageRepository
         return results;
     }
 
-    public void SaveSession(DateTime startTime, DateTime endTime, TimeSpan awake, TimeSpan sleep, bool endedCleanly)
+    public void SaveSession(DateTime startTime, DateTime endTime, TimeSpan awake, TimeSpan sleep, bool endedCleanly, TimeSpan? present)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO Sessions (StartTime, EndTime, AwakeSeconds, SleepSeconds, EndedCleanly)
-            VALUES ($start, $end, $awake, $sleep, $clean);
+            INSERT INTO Sessions (StartTime, EndTime, AwakeSeconds, SleepSeconds, EndedCleanly, PresentSeconds)
+            VALUES ($start, $end, $awake, $sleep, $clean, $present);
             """;
+        command.Parameters.AddWithValue("$present", present.HasValue ? (object)(long)present.Value.TotalSeconds : DBNull.Value);
         command.Parameters.AddWithValue("$start", startTime.ToString("o"));
         command.Parameters.AddWithValue("$end", endTime.ToString("o"));
         command.Parameters.AddWithValue("$awake", (long)awake.TotalSeconds);
@@ -237,26 +290,27 @@ public class UsageRepository
         command.CommandText = """
             DELETE FROM AppUsage WHERE SessionStartTime < $cutoff;
             DELETE FROM Sessions WHERE StartTime < $cutoff;
+            DELETE FROM PresenceEvents WHERE Timestamp < $cutoff;
             """;
         command.Parameters.AddWithValue("$cutoff", cutoff.ToString("o"));
         command.ExecuteNonQuery();
     }
     
-    public List<(DateTime StartTime, DateTime EndTime, TimeSpan Awake, TimeSpan Sleep)> GetSessionsSince(DateTime cutoff)
+    public List<(DateTime StartTime, DateTime EndTime, TimeSpan Awake, TimeSpan Sleep, TimeSpan? Present)> GetSessionsSince(DateTime cutoff)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var command = connection.CreateCommand();
         command.CommandText = """
-                              SELECT StartTime, EndTime, AwakeSeconds, SleepSeconds
+                              SELECT StartTime, EndTime, AwakeSeconds, SleepSeconds, PresentSeconds
                               FROM Sessions
                               WHERE StartTime >= $cutoff
                               ORDER BY StartTime;
                               """;
         command.Parameters.AddWithValue("$cutoff", cutoff.ToString("o"));
 
-        var results = new List<(DateTime, DateTime, TimeSpan, TimeSpan)>();
+        var results = new List<(DateTime, DateTime, TimeSpan, TimeSpan, TimeSpan?)>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
@@ -264,7 +318,8 @@ public class UsageRepository
             var endTime = DateTime.Parse(reader.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind);
             var awake = TimeSpan.FromSeconds(reader.GetInt64(2));
             var sleep = TimeSpan.FromSeconds(reader.GetInt64(3));
-            results.Add((startTime, endTime, awake, sleep));
+            TimeSpan? present = reader.IsDBNull(4) ? null : TimeSpan.FromSeconds(reader.GetInt64(4));
+            results.Add((startTime, endTime, awake, sleep, present));
         }
         return results;
     }

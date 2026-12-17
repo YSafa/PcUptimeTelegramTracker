@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using PcUptimeTelegramTracker.Worker.Models;
 using PcUptimeTelegramTracker.Worker.Services;
 using PcUptimeTelegramTracker.Worker.Storage;
@@ -27,6 +28,15 @@ builder.Services.AddWindowsService(options =>
 {
     options.ServiceName = "PcUptimeTelegramTracker";
 });
+
+// Replace the default service lifetime with one that also receives
+// lock/unlock/logon/logoff notifications. Only when actually running as a
+// service — a console/debug run has no SCM to deliver them.
+builder.Services.AddSingleton<PresenceTracker>();
+if (WindowsServiceHelpers.IsWindowsService())
+{
+    builder.Services.AddSingleton<IHostLifetime, PresenceAwareServiceLifetime>();
+}
 
 builder.Logging.AddEventLog(settings =>
 {

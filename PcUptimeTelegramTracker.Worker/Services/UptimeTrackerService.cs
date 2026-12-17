@@ -215,7 +215,7 @@ public class UptimeTrackerService : IDisposable
         if (startIndex == -1) return null;
 
         var sessionStartTime = events[startIndex].Timestamp;
-        var (awake, asleep) = ComputeAwakeAsleep(events, startIndex, currentBootIndex, sessionEndTime);
+        var (awake, asleep, awakeIntervals) = ComputeAwakeAsleep(events, startIndex, currentBootIndex, sessionEndTime);
 
         return new SessionSummary
         {
@@ -223,6 +223,7 @@ public class UptimeTrackerService : IDisposable
             EndTime = sessionEndTime,
             AwakeDuration = awake,
             SleepDuration = asleep,
+            AwakeIntervals = awakeIntervals,
             EndedCleanly = endedCleanly
         };
     }
@@ -246,48 +247,56 @@ public class UptimeTrackerService : IDisposable
             return new SessionSummary { StartTime = now, EndTime = now, EndedCleanly = true };
         }
 
-        var (awake, asleep) = ComputeAwakeAsleep(events, bootIndex, events.Count, now);
+        var (awake, asleep, awakeIntervals) = ComputeAwakeAsleep(events, bootIndex, events.Count, now);
         return new SessionSummary
         {
             StartTime = events[bootIndex].Timestamp,
             EndTime = now,
             AwakeDuration = awake,
             SleepDuration = asleep,
+            AwakeIntervals = awakeIntervals,
             EndedCleanly = true
         };
     }
 
     // Walks sleep (42) / resume (1, 27) events in [startIndex, endIndexExclusive)
-    // and splits the time from the session's boot until endTime into awake/asleep.
-    private static (TimeSpan Awake, TimeSpan Asleep) ComputeAwakeAsleep(
+    // and splits the time from the session's boot until endTime into awake/asleep,
+    // also returning the awake stretches themselves.
+    private static (TimeSpan Awake, TimeSpan Asleep, List<(DateTime Start, DateTime End)> AwakeIntervals) ComputeAwakeAsleep(
         List<(DateTime Timestamp, int EventId)> events, int startIndex, int endIndexExclusive, DateTime endTime)
     {
         var awake = TimeSpan.Zero;
         var asleep = TimeSpan.Zero;
+        var awakeIntervals = new List<(DateTime Start, DateTime End)>();
         var state = PowerState.Awake;
         var lastTime = events[startIndex].Timestamp;
+
+        void Accumulate(DateTime until)
+        {
+            if (until <= lastTime) return;
+            if (state == PowerState.Awake)
+            {
+                awake += until - lastTime;
+                awakeIntervals.Add((lastTime, until));
+            }
+            else
+            {
+                asleep += until - lastTime;
+            }
+        }
 
         for (var i = startIndex; i < endIndexExclusive; i++)
         {
             var (timestamp, eventId) = events[i];
             if (eventId is not (42 or 1 or 27)) continue;
 
-            var elapsed = timestamp - lastTime;
-            if (elapsed > TimeSpan.Zero)
-            {
-                if (state == PowerState.Awake) awake += elapsed; else asleep += elapsed;
-            }
+            Accumulate(timestamp);
             state = eventId == 42 ? PowerState.Asleep : PowerState.Awake;
             lastTime = timestamp;
         }
 
-        var remaining = endTime - lastTime;
-        if (remaining > TimeSpan.Zero)
-        {
-            if (state == PowerState.Awake) awake += remaining; else asleep += remaining;
-        }
-
-        return (awake, asleep);
+        Accumulate(endTime);
+        return (awake, asleep, awakeIntervals);
     }
 
     // The start time of the boot we're currently running under — used to tag

@@ -13,12 +13,18 @@ public class ReportBuilder
     private readonly UsageRepository _repository;
     private readonly UptimeTrackerService _uptimeTracker;
     private readonly IOptionsMonitor<AppFilterSettings> _appFilter;
+    private readonly PresenceTracker _presenceTracker;
 
-    public ReportBuilder(UsageRepository repository, UptimeTrackerService uptimeTracker, IOptionsMonitor<AppFilterSettings> appFilter)
+    public ReportBuilder(
+        UsageRepository repository,
+        UptimeTrackerService uptimeTracker,
+        IOptionsMonitor<AppFilterSettings> appFilter,
+        PresenceTracker presenceTracker)
     {
         _repository = repository;
         _uptimeTracker = uptimeTracker;
         _appFilter = appFilter;
+        _presenceTracker = presenceTracker;
     }
 
     // Fetches the top apps and drops excluded names. Asking for
@@ -47,7 +53,7 @@ public class ReportBuilder
 
     public string BuildCurrentSessionMessage()
     {
-        var session = _uptimeTracker.GetCurrentSessionSoFar();
+        var session = GetCurrentSessionWithPresence();
         return
             $"🟢 Şu Anki Oturum\n" +
             $"🕐 {session.StartTime:dd.MM.yyyy HH:mm:ss} → şimdi ({session.EndTime:HH:mm})\n" +
@@ -67,8 +73,8 @@ public class ReportBuilder
 
         if (includeCurrentSession)
         {
-            var current = _uptimeTracker.GetCurrentSessionSoFar();
-            sessions.Add((current.StartTime, current.EndTime, current.AwakeDuration, current.SleepDuration));
+            var current = GetCurrentSessionWithPresence();
+            sessions.Add((current.StartTime, current.EndTime, current.AwakeDuration, current.SleepDuration, current.PresentDuration));
             hasCurrent = true;
 
             // Sessions are sequential, so lowering the cutoff to the current
@@ -85,11 +91,18 @@ public class ReportBuilder
             ? $"🔢 {sessions.Count} oturum (1'i devam ediyor)"
             : $"🔢 {sessions.Count} oturum";
 
+        // Only shown if every session has presence data — a partial sum
+        // would understate "at the PC" time.
+        TimeSpan? present = sessions.All(s => s.Present.HasValue)
+            ? sessions.Aggregate(TimeSpan.Zero, (sum, s) => sum + s.Present!.Value)
+            : null;
+
         var message =
             $"{header}\n" +
             $"{countLine}\n" +
             $"⏱️ Toplam açık kalma: {DurationFormatter.Format(awake + sleep)}\n" +
             $"🟢 Uyanık: {DurationFormatter.Format(awake)}\n" +
+            PresenceLines(awake, present) +
             $"🌙 Uykuda: {DurationFormatter.Format(sleep)}";
 
         message += AppUsageFormatter.FormatTopApps(TopApps(n => _repository.GetTopAppsSince(appsCutoff, n)));
@@ -112,5 +125,26 @@ public class ReportBuilder
     private static string SessionDurationLines(SessionSummary session) =>
         $"⏱️ Toplam: {DurationFormatter.Format(session.TotalDuration)}\n" +
         $"🟢 Uyanık: {DurationFormatter.Format(session.AwakeDuration)}\n" +
+        PresenceLines(session.AwakeDuration, session.PresentDuration) +
         $"🌙 Uykuda: {DurationFormatter.Format(session.SleepDuration)}";
+
+    // Splits awake time into "at the PC" and "locked / logged out". Empty when
+    // presence is unknown, rather than showing a made-up value.
+    private static string PresenceLines(TimeSpan awake, TimeSpan? present)
+    {
+        if (present is null) return "";
+
+        var locked = awake - present.Value;
+        if (locked < TimeSpan.Zero) locked = TimeSpan.Zero;
+
+        return $"   🧑‍💻 Başında: {DurationFormatter.Format(present.Value)}\n" +
+               $"   🔒 Kilitli: {DurationFormatter.Format(locked)}\n";
+    }
+
+    private SessionSummary GetCurrentSessionWithPresence()
+    {
+        var session = _uptimeTracker.GetCurrentSessionSoFar();
+        session.PresentDuration = _presenceTracker.ComputePresent(session.StartTime, session.EndTime, session.AwakeIntervals);
+        return session;
+    }
 }

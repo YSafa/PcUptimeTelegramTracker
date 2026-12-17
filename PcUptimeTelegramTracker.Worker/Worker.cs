@@ -11,6 +11,7 @@ public class Worker : BackgroundService
     private readonly UsageRepository _usageRepository;
     private readonly WeeklyReportService _weeklyReportService;
     private readonly ReportBuilder _reportBuilder;
+    private readonly PresenceTracker _presenceTracker;
 
     public Worker(
         ILogger<Worker> logger,
@@ -20,9 +21,11 @@ public class Worker : BackgroundService
         ProcessUsageCollector processUsageCollector,
         UsageRepository usageRepository,
         WeeklyReportService weeklyReportService,
-        ReportBuilder reportBuilder)
+        ReportBuilder reportBuilder,
+        PresenceTracker presenceTracker)
     {
         _reportBuilder = reportBuilder;
+        _presenceTracker = presenceTracker;
         _logger = logger;
         _telegramNotifier = telegramNotifier;
         _uptimeTracker = uptimeTracker;
@@ -41,6 +44,7 @@ public class Worker : BackgroundService
             _uptimeTracker.LoadTodaysHistory();
             _uptimeTracker.StartLiveWatching();
             _usageRepository.PruneOlderThan(DateTime.Now.AddDays(-7));
+            _presenceTracker.RecordInitialState(_uptimeTracker.GetCurrentSessionStartTime());
 
             await ReportPreviousSessionIfNeeded(stoppingToken);
             await _weeklyReportService.SendIfDueAsync(stoppingToken);
@@ -100,8 +104,11 @@ public class Worker : BackgroundService
             return;
         }
 
+        session.PresentDuration = _presenceTracker.ComputePresent(session.StartTime, session.EndTime, session.AwakeIntervals);
+
         _usageRepository.SaveSession(
-            session.StartTime, session.EndTime, session.AwakeDuration, session.SleepDuration, session.EndedCleanly);
+            session.StartTime, session.EndTime, session.AwakeDuration, session.SleepDuration, session.EndedCleanly,
+            session.PresentDuration);
 
         var message = _reportBuilder.BuildPreviousSessionMessage(session);
 
