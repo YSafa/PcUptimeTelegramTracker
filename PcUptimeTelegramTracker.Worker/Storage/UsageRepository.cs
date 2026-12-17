@@ -43,10 +43,8 @@ public class UsageRepository
                                   PRIMARY KEY (SessionStartTime, ProcessName)
                               );
 
-                              CREATE TABLE IF NOT EXISTS SessionSampleCounts (
-                                  SessionStartTime TEXT PRIMARY KEY,
-                                  SampleCount INTEGER NOT NULL
-                              );
+                              -- Per-session sample counter, superseded by AppUsage.ActiveSamples.
+                              DROP TABLE IF EXISTS SessionSampleCounts;
 
                               -- Lock/unlock/logon/logoff moments, recorded live by the
                               -- service (Windows doesn't log lock/unlock by default).
@@ -116,8 +114,7 @@ public class UsageRepository
 
     // Expects one entry per process name per sample (callers aggregate
     // multiple instances first), since each row bumps ActiveSamples by one.
-    // Writes an entire sampling round (all process deltas + the sample count
-    // increment) in a single connection + transaction — far cheaper than
+    // Writes an entire sampling round in a single connection + transaction — far cheaper than
     // opening/closing a connection per process, per minute.
     public void AddAppUsageBatch(DateTime sessionStartTime, IReadOnlyList<(string ProcessName, TimeSpan Delta)> deltas)
     {
@@ -147,30 +144,7 @@ public class UsageRepository
             upsertAppCommand.ExecuteNonQuery();
         }
 
-        using var sampleCountCommand = connection.CreateCommand();
-        sampleCountCommand.Transaction = transaction;
-        sampleCountCommand.CommandText = """
-            INSERT INTO SessionSampleCounts (SessionStartTime, SampleCount)
-            VALUES ($sessionStart, 1)
-            ON CONFLICT(SessionStartTime) DO UPDATE SET SampleCount = SampleCount + 1;
-            """;
-        sampleCountCommand.Parameters.AddWithValue("$sessionStart", sessionStartText);
-        sampleCountCommand.ExecuteNonQuery();
-
         transaction.Commit();
-    }
-
-    public int GetSampleCount(DateTime sessionStartTime)
-    {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
-
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT SampleCount FROM SessionSampleCounts WHERE SessionStartTime = $sessionStart;";
-        command.Parameters.AddWithValue("$sessionStart", sessionStartTime.ToString("o"));
-
-        var result = command.ExecuteScalar();
-        return result is long count ? (int)count : 0;
     }
 
     public List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> GetTopApps(DateTime sessionStartTime, int count)
@@ -217,29 +191,6 @@ public class UsageRepository
         command.ExecuteNonQuery();
     }
 
-    
-    
-    public (int SessionCount, TimeSpan Awake, TimeSpan Sleep) GetSessionsSummarySince(DateTime cutoff)
-    {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
-
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT COUNT(*), COALESCE(SUM(AwakeSeconds), 0), COALESCE(SUM(SleepSeconds), 0)
-            FROM Sessions
-            WHERE StartTime >= $cutoff;
-            """;
-        command.Parameters.AddWithValue("$cutoff", cutoff.ToString("o"));
-
-        using var reader = command.ExecuteReader();
-        if (reader.Read())
-        {
-            return (reader.GetInt32(0), TimeSpan.FromSeconds(reader.GetInt64(1)), TimeSpan.FromSeconds(reader.GetInt64(2)));
-        }
-        return (0, TimeSpan.Zero, TimeSpan.Zero);
-    }
-
     public List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> GetTopAppsSince(DateTime cutoff, int count)
     {
         using var connection = new SqliteConnection(_connectionString);
@@ -266,20 +217,6 @@ public class UsageRepository
         return results;
     }
 
-    public int GetTotalSampleCountSince(DateTime cutoff)
-    {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
-
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COALESCE(SUM(SampleCount), 0) FROM SessionSampleCounts WHERE SessionStartTime >= $cutoff;";
-        command.Parameters.AddWithValue("$cutoff", cutoff.ToString("o"));
-
-        var result = command.ExecuteScalar();
-        return result is long count ? (int)count : 0;
-    }
-    
-    
     // Keeps the database small — deletes anything older than the cutoff (see Worker.DataRetention).
     public void PruneOlderThan(DateTime cutoff)
     {

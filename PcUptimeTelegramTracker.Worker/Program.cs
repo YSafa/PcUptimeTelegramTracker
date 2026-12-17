@@ -10,7 +10,6 @@ builder.Services.AddSingleton<UptimeTrackerService>();
 builder.Services.AddSingleton<SessionStateStore>();
 builder.Services.AddSingleton<ProcessUsageCollector>();
 builder.Services.AddSingleton<UsageRepository>();
-builder.Services.AddSingleton<ProcessUsageCollector>();
 builder.Services.AddSingleton<WeeklyReportService>();
 builder.Services.AddSingleton<ReportBuilder>();
 
@@ -43,8 +42,8 @@ builder.Logging.AddEventLog(settings =>
     settings.SourceName = "PcUptimeTelegramTracker";
 });
 
-// Currently registers an empty Worker; EventLogWatcher, TelegramNotifier etc.
-// will be added here later via AddSingleton/AddHostedService.
+// Worker: session reports, process sampling, weekly report, pruning.
+// BotCommandService: answers /simdi, /bugun, /hafta, /yardim.
 builder.Services.AddHostedService<Worker>();
 builder.Services.AddHostedService<BotCommandService>();
 
