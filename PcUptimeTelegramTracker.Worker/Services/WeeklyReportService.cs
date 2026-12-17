@@ -57,8 +57,6 @@ public class WeeklyReportService
         }
 
         var topApps = _usageRepository.GetTopAppsSince(cutoff, 5);
-        var totalSamples = _usageRepository.GetTotalSampleCountSince(cutoff);
-        var totalSampledSeconds = totalSamples * 60.0 * Environment.ProcessorCount;
 
         var message =
             $"📈 Haftalık Özet\n" +
@@ -68,15 +66,7 @@ public class WeeklyReportService
             $"🟢 Uyanık: {DurationFormatter.Format(awake)}\n" +
             $"🌙 Uykuda: {DurationFormatter.Format(sleep)}";
 
-        if (topApps.Count > 0 && totalSampledSeconds > 0)
-        {
-            message += "\n\n🔥 En çok kaynak tüketen uygulamalar:\n" +
-                       string.Join("\n", topApps.Select((app, i) =>
-                       {
-                           var avgPercent = (app.CpuTime.TotalSeconds / totalSampledSeconds) * 100;
-                           return $"{i + 1}. {app.ProcessName} — {DurationFormatter.Format(app.CpuTime)} (ort. %{avgPercent:0.0})";
-                       }));
-        }
+        message += AppUsageFormatter.FormatTopApps(topApps);
         
         var sessions = _usageRepository.GetSessionsSince(cutoff);
         var dailyTotals = sessions

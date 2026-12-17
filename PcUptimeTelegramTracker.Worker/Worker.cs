@@ -101,8 +101,6 @@ public class Worker : BackgroundService
             session.StartTime, session.EndTime, session.AwakeDuration, session.SleepDuration, session.EndedCleanly);
 
         var topApps = _usageRepository.GetTopApps(session.StartTime, 5);
-        var sampleCount = _usageRepository.GetSampleCount(session.StartTime);
-        var totalSampledSeconds = sampleCount * 60.0 * Environment.ProcessorCount;
 
         var statusLine = session.EndedCleanly ? "" : "\n⚠️ Beklenmedik şekilde sonlandı";
 
@@ -113,15 +111,7 @@ public class Worker : BackgroundService
             $"🟢 Uyanık: {DurationFormatter.Format(session.AwakeDuration)}\n" +
             $"🌙 Uykuda: {DurationFormatter.Format(session.SleepDuration)}";
 
-        if (topApps.Count > 0 && totalSampledSeconds > 0)
-        {
-            message += "\n\n🔥 En çok kaynak tüketen uygulamalar:\n" +
-                       string.Join("\n", topApps.Select((app, i) =>
-                       {
-                           var avgPercent = (app.CpuTime.TotalSeconds / totalSampledSeconds) * 100;
-                           return $"{i + 1}. {app.ProcessName} — {DurationFormatter.Format(app.CpuTime)} (ort. %{avgPercent:0.0})";
-                       }));
-        }
+        message += AppUsageFormatter.FormatTopApps(topApps);
 
         var sent = await _telegramNotifier.SendMessageWithRetryAsync(message, cancellationToken: cancellationToken);
         if (sent)

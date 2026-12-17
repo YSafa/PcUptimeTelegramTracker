@@ -49,8 +49,21 @@ public class UsageRepository
                               );
                               """;
         command.ExecuteNonQuery();
+
+        // Migration: ActiveSamples = number of 60s samples the app was running
+        // in (≈ minutes open). Added later, so older databases lack it.
+        using var checkColumn = connection.CreateCommand();
+        checkColumn.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AppUsage') WHERE name = 'ActiveSamples';";
+        if ((long)checkColumn.ExecuteScalar()! == 0)
+        {
+            using var addColumn = connection.CreateCommand();
+            addColumn.CommandText = "ALTER TABLE AppUsage ADD COLUMN ActiveSamples INTEGER NOT NULL DEFAULT 0;";
+            addColumn.ExecuteNonQuery();
+        }
     }
 
+    // Expects one entry per process name per sample (callers aggregate
+    // multiple instances first), since each row bumps ActiveSamples by one.
     // Writes an entire sampling round (all process deltas + the sample count
     // increment) in a single connection + transaction — far cheaper than
     // opening/closing a connection per process, per minute.
@@ -63,10 +76,11 @@ public class UsageRepository
         using var upsertAppCommand = connection.CreateCommand();
         upsertAppCommand.Transaction = transaction;
         upsertAppCommand.CommandText = """
-            INSERT INTO AppUsage (SessionStartTime, ProcessName, CpuTimeTicks)
-            VALUES ($sessionStart, $processName, $ticks)
+            INSERT INTO AppUsage (SessionStartTime, ProcessName, CpuTimeTicks, ActiveSamples)
+            VALUES ($sessionStart, $processName, $ticks, 1)
             ON CONFLICT(SessionStartTime, ProcessName)
-            DO UPDATE SET CpuTimeTicks = CpuTimeTicks + excluded.CpuTimeTicks;
+            DO UPDATE SET CpuTimeTicks = CpuTimeTicks + excluded.CpuTimeTicks,
+                          ActiveSamples = ActiveSamples + 1;
             """;
         var sessionStartParam = upsertAppCommand.Parameters.Add("$sessionStart", SqliteType.Text);
         var processNameParam = upsertAppCommand.Parameters.Add("$processName", SqliteType.Text);
@@ -107,14 +121,14 @@ public class UsageRepository
         return result is long count ? (int)count : 0;
     }
 
-    public List<(string ProcessName, TimeSpan CpuTime)> GetTopApps(DateTime sessionStartTime, int count)
+    public List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> GetTopApps(DateTime sessionStartTime, int count)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ProcessName, CpuTimeTicks
+            SELECT ProcessName, CpuTimeTicks, ActiveSamples
             FROM AppUsage
             WHERE SessionStartTime = $sessionStart
             ORDER BY CpuTimeTicks DESC
@@ -123,11 +137,11 @@ public class UsageRepository
         command.Parameters.AddWithValue("$sessionStart", sessionStartTime.ToString("o"));
         command.Parameters.AddWithValue("$count", count);
 
-        var results = new List<(string, TimeSpan)>();
+        var results = new List<(string, TimeSpan, int)>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            results.Add((reader.GetString(0), TimeSpan.FromTicks(reader.GetInt64(1))));
+            results.Add((reader.GetString(0), TimeSpan.FromTicks(reader.GetInt64(1)), reader.GetInt32(2)));
         }
         return results;
     }
@@ -173,14 +187,14 @@ public class UsageRepository
         return (0, TimeSpan.Zero, TimeSpan.Zero);
     }
 
-    public List<(string ProcessName, TimeSpan CpuTime)> GetTopAppsSince(DateTime cutoff, int count)
+    public List<(string ProcessName, TimeSpan CpuTime, int ActiveSamples)> GetTopAppsSince(DateTime cutoff, int count)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ProcessName, SUM(CpuTimeTicks) AS Total
+            SELECT ProcessName, SUM(CpuTimeTicks) AS Total, SUM(ActiveSamples)
             FROM AppUsage
             WHERE SessionStartTime >= $cutoff
             GROUP BY ProcessName
@@ -190,11 +204,11 @@ public class UsageRepository
         command.Parameters.AddWithValue("$cutoff", cutoff.ToString("o"));
         command.Parameters.AddWithValue("$count", count);
 
-        var results = new List<(string, TimeSpan)>();
+        var results = new List<(string, TimeSpan, int)>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            results.Add((reader.GetString(0), TimeSpan.FromTicks(reader.GetInt64(1))));
+            results.Add((reader.GetString(0), TimeSpan.FromTicks(reader.GetInt64(1)), reader.GetInt32(2)));
         }
         return results;
     }
