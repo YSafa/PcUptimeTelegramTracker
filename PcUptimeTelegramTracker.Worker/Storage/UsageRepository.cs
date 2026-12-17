@@ -280,7 +280,7 @@ public class UsageRepository
     }
     
     
-    // Keeps the database small — deletes anything older than the cutoff (1 week).
+    // Keeps the database small — deletes anything older than the cutoff (see Worker.DataRetention).
     public void PruneOlderThan(DateTime cutoff)
     {
         using var connection = new SqliteConnection(_connectionString);

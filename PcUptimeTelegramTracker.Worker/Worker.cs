@@ -3,6 +3,10 @@ using PcUptimeTelegramTracker.Worker.Services;
 using PcUptimeTelegramTracker.Worker.Storage;
 public class Worker : BackgroundService
 {
+    // Longer than the 7-day report window, so a weekly report delayed by the
+    // PC being off for a few days still finds the start of its week.
+    private static readonly TimeSpan DataRetention = TimeSpan.FromDays(14);
+
     private readonly ILogger<Worker> _logger;
     private readonly TelegramNotifier _telegramNotifier;
     private readonly UptimeTrackerService _uptimeTracker;
@@ -43,7 +47,7 @@ public class Worker : BackgroundService
 
             _uptimeTracker.LoadTodaysHistory();
             _uptimeTracker.StartLiveWatching();
-            _usageRepository.PruneOlderThan(DateTime.Now.AddDays(-7));
+            _usageRepository.PruneOlderThan(DateTime.Now - DataRetention);
             _presenceTracker.RecordInitialState(_uptimeTracker.GetCurrentSessionStartTime());
 
             await ReportPreviousSessionIfNeeded(stoppingToken);
@@ -79,6 +83,10 @@ public class Worker : BackgroundService
                 {
                     minuteCounter = 0;
                     await _weeklyReportService.SendIfDueAsync(stoppingToken);
+
+                    // Not only at startup: with Fast Startup this process can
+                    // keep running for weeks without restarting.
+                    _usageRepository.PruneOlderThan(DateTime.Now - DataRetention);
                 }
             }
         }
