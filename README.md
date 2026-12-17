@@ -9,6 +9,7 @@ A lightweight Windows Service that tracks how long your PC stays on (and how lon
 - **Per-session Telegram summary**, sent automatically on the next startup after a shutdown/restart (no reliance on catching the shutdown moment itself, which is unreliable due to how little time Windows gives a service to act during shutdown).
 - **Fast Startup–aware**: also reacts to a live boot event, since Fast Startup can resume the service's existing process from hibernation instead of actually restarting it.
 - **Top 5 resource-heavy apps** per session, based on lightweight periodic CPU sampling (every 60 seconds): ranked by CPU time, shown with how long each app was open and its average CPU usage while open. Background services and Windows components are filtered out.
+- **At-the-PC time**: awake time is split into "at the PC" (logged in, unlocked) and "locked". Windows doesn't log lock/unlock by default, so the service records them itself from session-change notifications.
 - **On-demand bot commands**: `/simdi` (current session), `/bugun` (today), `/hafta` (last 7 days), `/yardim` (help). Only the configured `ChatId` gets answers.
 - **Weekly summary report**, aggregating the past 7 days of sessions and app usage.
 - **Auto-restarts on crash**, and logs unexpected failures to the Windows Event Log for visibility.
