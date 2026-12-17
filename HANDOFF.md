@@ -8,7 +8,8 @@ Yok — kullanıcının yeni isteğini bekle.
 - Bot uyanış sonrası hızlı toparlanıyor (HttpClient 45 sn, yeniden deneme 5 sn).
 - `AppFilter:ExcludedProcesses` ve `AppFilter:Groups` (appsettings.json, rapor anında, yeniden başlatmasız). League istemcisi + Ux/UxRender tek satır "League Client".
 - Ekran başı süre: `PresenceTracker` + `PresenceAwareServiceLifetime` (SCM session-change), `PresenceEvents` tablosu, `Sessions.PresentSeconds`. Win+L testiyle doğrulandı.
-- Servis 18.12.2026 ~01:30'da kuruldu; uyarı yok.
+- Haftalık özet artık tekrar denemeli ve sadece başarıda işaretleniyor; veri saklama 14 gün, temizlik saatlik; kullanılmayan kod kaldırıldı.
+- Servis 18.12.2026 kuruldu; uyarı yok.
 
 ## Sıradaki adım
 - Kullanıcıdan yeni istek. Gürültü görürse ExcludedProcesses / Groups'a ekle.
