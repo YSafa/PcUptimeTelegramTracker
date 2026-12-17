@@ -1,23 +1,20 @@
 # HANDOFF
-_Son güncelleme: 17.12.2026_
+_Son güncelleme: 18.12.2026_
 
 ## Şu anki hedef
-Bot komutlarını gerçek kullanımda doğrulamak, sonra sıradaki özelliğe geçmek.
+Ekran başında olunan süre: kilitli / kilitsiz süreyi ayırıp mesajlara eklemek.
 
 ## Son oturumda yapılanlar
-- Uygulama süresi düzeltildi: CPU süresi yerine "açık kaldığı süre" + açıkken ort. CPU %.
-- Liste sadece kullanıcı uygulamaları (`UserAppFilter`).
-- Bot komutları: `/simdi`, `/bugun`, `/hafta`, `/yardim` (`BotCommandService`, long polling, sadece ayarlı ChatId).
-- Mesaj üretimi `ReportBuilder`'da toplandı.
-- `install-service.ps1`: servis artık publish'ten önce durduruluyor.
-- Servis 17.12.2026 10:49'da yeni sürümle kuruldu; uyarı yok.
+- Telegram HttpClient zaman aşımı 100 sn → 45 sn, bot yeniden deneme 15 → 5 sn (uykudan uyanınca ~2 dk sağırlık giderildi).
+- `AppFilter:ExcludedProcesses` (appsettings.json): rapor anında uygulanan hariç tutma listesi, yeniden başlatma gerektirmez.
+- Servis 18.12.2026'da yeniden kuruldu; uyarı yok.
 
 ## Sıradaki adım
-- Kullanıcı Telegram'dan komutları denesin; sorun varsa Event Viewer → Application → PcUptimeTelegramTracker (sadece Warning+ loglanıyor).
-- Sonraki fikirler (kullanıcı onayladı): hariç tutma listesi (appsettings), ekran başı süre (kilit açma/kapama olayları), birim testleri.
+- Ekran başı süre: servis `SessionChange` (WTS_SESSION_LOCK/UNLOCK, logon/logoff) bildirimlerini almalı (WindowsServiceLifetime alt sınıfı, CanHandleSessionChangeEvent). Bu olayların geçmişi varsayılan olarak tutulmuyor (Security 4800/4801 denetimi kapalı), bu yüzden servis kendi DB'sine yazmalı.
+- Mesaja "🧑‍💻 Başında / 🔒 Kilitli" satırları.
 
 ## Denenen ve işe yaramayanlar
 - Pencereli süreç kontrolü (MainWindowHandle) — servis oturum 0'da, kullanıcı masaüstünü göremiyor.
 
-## Açık sorular
-- Kalan gürültü (msedgewebview2, crashpad_handler, nvcontainer...) için hariç tutma listesi gerekli mi?
+## Kullanıcı kararları
+- Testler ve yeni fikirler (hatırlatma, /kapat) istenmedi — önerme.

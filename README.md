@@ -53,6 +53,8 @@ Create `PcUptimeTelegramTracker.Worker/appsettings.Local.json` (this file is git
 }
 ```
 
+Optionally, hide helper processes from the top-apps list by editing `AppFilter:ExcludedProcesses` in `appsettings.json` (process names without `.exe`, case-insensitive). Edits to the deployed copy in `C:\Services\PcUptimeTelegramTracker` apply without a restart, but are overwritten by the next install — so change the repo copy too.
+
 ### 3. Install as a Windows Service
 
 Run the included script from an **Administrator** PowerShell prompt, from the repo root:
