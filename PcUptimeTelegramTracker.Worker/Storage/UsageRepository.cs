@@ -130,7 +130,7 @@ public class UsageRepository
         command.CommandText = """
             SELECT ProcessName, CpuTimeTicks, ActiveSamples
             FROM AppUsage
-            WHERE SessionStartTime = $sessionStart
+            WHERE SessionStartTime = $sessionStart AND ActiveSamples > 0
             ORDER BY CpuTimeTicks DESC
             LIMIT $count;
             """;
@@ -196,7 +196,7 @@ public class UsageRepository
         command.CommandText = """
             SELECT ProcessName, SUM(CpuTimeTicks) AS Total, SUM(ActiveSamples)
             FROM AppUsage
-            WHERE SessionStartTime >= $cutoff
+            WHERE SessionStartTime >= $cutoff AND ActiveSamples > 0
             GROUP BY ProcessName
             ORDER BY Total DESC
             LIMIT $count;

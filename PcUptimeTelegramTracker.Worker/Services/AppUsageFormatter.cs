@@ -18,13 +18,8 @@ public static class AppUsageFormatter
 
     private static string FormatLine((string ProcessName, TimeSpan CpuTime, int ActiveSamples) app)
     {
-        // Rows recorded before the open-time counter existed have no sample count;
-        // show their raw CPU time, clearly labelled, instead of a fake duration.
-        if (app.ActiveSamples <= 0)
-        {
-            return $"{app.ProcessName} — CPU süresi {DurationFormatter.Format(app.CpuTime)}";
-        }
-
+        // ActiveSamples > 0 is guaranteed: the repository skips rows recorded
+        // before the open-time counter existed.
         var openSeconds = (double)app.ActiveSamples * SampleIntervalSeconds;
         var openDuration = TimeSpan.FromSeconds(openSeconds);
 
